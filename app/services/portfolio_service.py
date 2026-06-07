@@ -185,6 +185,11 @@ def apply_exit_plans(frame: pd.DataFrame) -> pd.DataFrame:
         )
         for field, value in fields.items():
             if field in output.columns:
+                # Defensive dtype guard: allow text actions such as SELL_ALL in pandas 3.x
+                if isinstance(value, str):
+                    if field not in output.columns:
+                        output[field] = ""
+                    output[field] = output[field].astype("object")
                 output.at[index, field] = value
     return output[PORTFOLIO_COLUMNS]
 

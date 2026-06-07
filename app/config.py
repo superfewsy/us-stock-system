@@ -6,6 +6,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+load_dotenv()
+
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT_DIR / ".env")
@@ -70,7 +72,7 @@ def env_int(name: str, default: int) -> int:
 @dataclass(frozen=True)
 class AppSettings:
     data_provider: str = os.getenv("DATA_PROVIDER", "tiingo").lower()
-    tiingo_api_token: str = os.getenv("TIINGO_API_TOKEN", "").strip()
+    tiingo_api_token: str = ((os.getenv("TIINGO_API_TOKEN") or os.getenv("TIINGO_API_KEY") or "").strip())
     cache_ttl_hours: float = env_float("CACHE_TTL_HOURS", 12.0)
     request_min_interval_seconds: float = env_float("REQUEST_MIN_INTERVAL_SECONDS", 0.25)
     max_workers: int = env_int("MAX_WORKERS", 4)
