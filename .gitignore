@@ -1,0 +1,93 @@
+.env
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.log
+logs/
+backups/*
+!backups/imported_baseline_20260606/
+!backups/imported_baseline_20260606/*.csv
+data_cache/*.tmp
+fundamentals_cache/
+artifacts/
+custom_symbol_analysis.csv
+symbol_search_history.csv
+watchlist.csv
+
+# ===== Sensitive files =====
+.env
+.streamlit/secrets.toml
+
+# ===== Python virtual environment =====
+.venv/
+venv/
+env/
+
+# ===== Python cache =====
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+*.pyd
+
+# ===== Cache / logs / backups =====
+data_cache/
+fundamentals_cache/
+logs/
+backups/
+artifacts/
+*.log
+
+# ===== Personal trading data =====
+account_state.csv
+portfolio_positions.csv
+portfolio_actions.csv
+trading_journal.csv
+
+# ===== OS / IDE =====
+.DS_Store
+.idea/
+.vscode/
+
+# ===== Sensitive files =====
+.env
+.streamlit/secrets.toml
+
+# ===== Python virtual environment =====
+.venv/
+venv/
+env/
+
+# ===== Python cache =====
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+*.pyd
+
+# ===== Cache / logs / backups =====
+data_cache/
+fundamentals_cache/
+logs/
+backups/
+artifacts/
+*.log
+
+# ===== Personal trading data =====
+account_state.csv
+portfolio_positions.csv
+portfolio_actions.csv
+trading_journal.csv
+
+# ===== OS / IDE =====
+.DS_Store
+.idea/
+.vscode/
+
+# ===== Generated signal files =====
+etf_signals.csv
+stock_signals.csv
+custom_symbol_analysis.csv
+symbol_search_history.csv
