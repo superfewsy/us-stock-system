@@ -5,7 +5,7 @@ import pytest
 
 from app.services import system_service
 from app.services.market_data import MarketDataResult
-from app.services.portfolio_service import JOURNAL_COLUMNS, PORTFOLIO_COLUMNS
+from app.services.portfolio_service import JOURNAL_COLUMNS, PORTFOLIO_COLUMNS, load_journal, load_positions
 from app.services.signal_engine import SIGNAL_COLUMNS
 from app.services import watchlist_service
 from conftest import sample_price_frame
@@ -119,12 +119,15 @@ def test_full_signal_system_includes_active_watchlist(monkeypatch, tmp_path):
 
 
 def test_core_csv_files_remain_compatible():
-    files = {
+    signal_files = {
         "stock_signals.csv": SIGNAL_COLUMNS,
         "etf_signals.csv": SIGNAL_COLUMNS,
-        "portfolio_positions.csv": PORTFOLIO_COLUMNS,
-        "trading_journal.csv": JOURNAL_COLUMNS,
     }
-    for name, required in files.items():
+    for name, required in signal_files.items():
         frame = pd.read_csv(Path(name), encoding="utf-8-sig")
         assert set(required).issubset(frame.columns)
+
+    # Personal portfolio CSVs may retain legacy headers. Compatibility is
+    # provided by the service layer, which migrates and types them on read.
+    assert set(PORTFOLIO_COLUMNS).issubset(load_positions().columns)
+    assert set(JOURNAL_COLUMNS).issubset(load_journal().columns)
