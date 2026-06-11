@@ -6,7 +6,7 @@ import streamlit as st
 from app.config import ETF_POOL, SEARCH_HISTORY_FILE
 from app.services.market_data import load_cached_market_data
 from app.services.system_service import analyze_ticker
-from app.services.watchlist_service import add_to_watchlist, load_watchlist
+from app.services.watchlist_service import add_to_watchlist, load_active_watchlist
 from app.ui import display_frame
 from app.utils.csv_utils import read_csv_compatible
 from app.utils.logger import get_logger
@@ -77,10 +77,12 @@ def render_search(provider: str) -> None:
     st.subheader("股票代码搜索与详情")
     st.caption("搜索单只股票时只计算该股票，不会重算整个股票池。")
     ticker = st.text_input("输入 ticker", placeholder="例如 MU、NVDA、DELL、TSM、QQQ").upper().strip()
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns([1, 1, 1, 0.8])
     analyze = col1.button("分析股票", width="stretch")
     refresh = col2.button("强制刷新该股票", width="stretch")
     add = col3.button("加入自选池", width="stretch")
+    asset_type = col4.selectbox("加入类型", ["STOCK", "ETF"], index=1 if ticker in ETF_POOL else 0)
+    st.caption("加入自选池后，该标的会在下次点击“计算新信号”时进入股票或 ETF 信号表。")
 
     if analyze or refresh:
         try:
@@ -90,8 +92,11 @@ def render_search(provider: str) -> None:
             logger.exception("Ticker analysis failed: %s", ticker)
             st.error("股票分析失败，请稍后重试。详细信息已写入日志。")
     if add:
-        ok, message = add_to_watchlist(ticker, "从股票搜索页加入")
-        st.success(message) if ok else st.info(message)
+        ok, message = add_to_watchlist(ticker, "从股票搜索页加入", asset_type=asset_type)
+        st.session_state["watchlist_feedback"] = ("success" if ok else "info", message)
+    feedback = st.session_state.pop("watchlist_feedback", None)
+    if feedback:
+        getattr(st, feedback[0])(feedback[1])
 
     result = st.session_state.get("ticker_analysis", pd.DataFrame())
     if result is not None and not result.empty:
@@ -164,4 +169,8 @@ def render_search(provider: str) -> None:
                 st.dataframe(display_frame(history.tail(20)), width="stretch", hide_index=True)
 
     with st.expander("自选池"):
-        st.dataframe(display_frame(load_watchlist()), width="stretch", hide_index=True)
+        active_watchlist = load_active_watchlist()
+        if active_watchlist.empty:
+            st.info("自选池为空。")
+        else:
+            st.dataframe(display_frame(active_watchlist), width="stretch", hide_index=True)

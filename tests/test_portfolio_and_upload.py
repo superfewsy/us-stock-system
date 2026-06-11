@@ -77,9 +77,23 @@ def test_portfolio_uses_unified_atr_exit_plan():
 
 def test_card_portfolio_add_update_delete_helpers():
     positions = pd.DataFrame()
-    positions = add_position(positions, "amd", 2, 100)
+    positions = add_position(positions, "amd", 2, 100, entry_date="2026.6.8")
     assert positions["symbol"].iloc[0] == "AMD"
+    assert positions["entry_date"].iloc[0] == "2026-06-08"
+    assert positions["entry_date"].dtype == object
     positions = update_position(positions, "AMD", quantity=3, avg_cost=110)
     assert positions["quantity"].iloc[0] == 3
     assert positions["avg_cost"].iloc[0] == 110
     assert delete_position(positions, "AMD").empty
+
+
+def test_exit_actions_are_text_and_exit_prices_are_numeric():
+    result = apply_exit_plans(
+        pd.DataFrame(
+            [{"symbol": "NVDA", "avg_cost": 100, "current_price": 90, "highest_price": 105, "atr": 3}]
+        )
+    )
+    assert result["exit_action"].iloc[0] == "SELL_ALL"
+    assert result["exit_action"].dtype == object
+    assert pd.api.types.is_numeric_dtype(result["active_stop_loss"])
+    assert pd.api.types.is_numeric_dtype(result["exit_sell_pct"])

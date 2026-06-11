@@ -39,6 +39,11 @@ NUMERIC_COLUMNS = [
     "exit_sell_pct",
 ]
 BOOL_COLUMNS = ["trailing_activated", "tp1_done", "tp2_done", "tp3_done", "should_close"]
+TEXT_COLUMNS = [
+    column for column in PORTFOLIO_COLUMNS if column not in NUMERIC_COLUMNS and column not in BOOL_COLUMNS
+]
+JOURNAL_NUMERIC_COLUMNS = ["price", "quantity", "amount", "planned_position_pct", "active_stop_loss"]
+JOURNAL_TEXT_COLUMNS = [column for column in JOURNAL_COLUMNS if column not in JOURNAL_NUMERIC_COLUMNS]
 EXIT_CONFIG = ExitRiskConfig()
 
 
@@ -54,6 +59,22 @@ def _boolean(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "y"}
     return bool(value) if not pd.isna(value) else False
+
+
+def _text(value: Any) -> str:
+    return "" if value is None or pd.isna(value) else str(value).strip()
+
+
+def _normalize_entry_date(value: Any, *, strict: bool = False) -> str:
+    text = _text(value)
+    if not text:
+        return ""
+    parsed = pd.to_datetime(text.replace(".", "-").replace("/", "-"), errors="coerce")
+    if pd.isna(parsed):
+        if strict:
+            raise ValueError("建仓日期格式无效，请使用 YYYY-MM-DD，例如 2026-06-08。")
+        return text
+    return parsed.strftime("%Y-%m-%d")
 
 
 def _migrate_legacy_columns(frame: pd.DataFrame) -> pd.DataFrame:
@@ -76,19 +97,57 @@ def _ensure_portfolio_schema(frame: pd.DataFrame) -> pd.DataFrame:
     output = _migrate_legacy_columns(frame)
     for column in PORTFOLIO_COLUMNS:
         if column not in output.columns:
-            output[column] = pd.NA
+            if column in NUMERIC_COLUMNS:
+                output[column] = np.nan
+            elif column in BOOL_COLUMNS:
+                output[column] = False
+            else:
+                output[column] = ""
     output["symbol"] = output["symbol"].map(normalize_ticker)
     output["asset_type"] = output.apply(
-        lambda row: str(row["asset_type"]).upper()
-        if pd.notna(row["asset_type"])
+        lambda row: _text(row["asset_type"]).upper()
+        if _text(row["asset_type"]).upper() in {"ETF", "STOCK"}
         else ("ETF" if row["symbol"] in ETF_POOL else "STOCK"),
         axis=1,
     )
+    output["entry_date"] = output["entry_date"].map(_normalize_entry_date).astype("object")
     for column in NUMERIC_COLUMNS:
         output[column] = pd.to_numeric(output[column], errors="coerce")
     for column in BOOL_COLUMNS:
         output[column] = output[column].map(_boolean)
+    for column in TEXT_COLUMNS:
+        if column not in {"symbol", "asset_type", "entry_date"}:
+            output[column] = output[column].map(_text).astype("object")
+    output["symbol"] = output["symbol"].astype("object")
+    output["asset_type"] = output["asset_type"].astype("object")
     return output
+
+
+def _assign_portfolio_value(frame: pd.DataFrame, index: Any, field: str, value: Any) -> None:
+    if field in NUMERIC_COLUMNS:
+        frame.at[index, field] = _numeric(value)
+    elif field in BOOL_COLUMNS:
+        frame.at[index, field] = _boolean(value)
+    elif field == "symbol":
+        frame.at[index, field] = normalize_ticker(value)
+    elif field == "asset_type":
+        frame.at[index, field] = _text(value).upper()
+    elif field == "entry_date":
+        frame.at[index, field] = _normalize_entry_date(value)
+    elif field in TEXT_COLUMNS:
+        frame.at[index, field] = _text(value)
+
+
+def _ensure_journal_schema(frame: pd.DataFrame) -> pd.DataFrame:
+    output = frame.copy()
+    for column in JOURNAL_COLUMNS:
+        if column not in output.columns:
+            output[column] = np.nan if column in JOURNAL_NUMERIC_COLUMNS else ""
+    for column in JOURNAL_NUMERIC_COLUMNS:
+        output[column] = pd.to_numeric(output[column], errors="coerce")
+    for column in JOURNAL_TEXT_COLUMNS:
+        output[column] = output[column].map(_text).astype("object")
+    return output[JOURNAL_COLUMNS]
 
 
 def load_positions() -> pd.DataFrame:
@@ -185,13 +244,8 @@ def apply_exit_plans(frame: pd.DataFrame) -> pd.DataFrame:
         )
         for field, value in fields.items():
             if field in output.columns:
-                # Defensive dtype guard: allow text actions such as SELL_ALL in pandas 3.x
-                if isinstance(value, str):
-                    if field not in output.columns:
-                        output[field] = ""
-                    output[field] = output[field].astype("object")
-                output.at[index, field] = value
-    return output[PORTFOLIO_COLUMNS]
+                _assign_portfolio_value(output, index, field, value)
+    return _ensure_portfolio_schema(output)[PORTFOLIO_COLUMNS]
 
 
 def apply_position_risk_controls(frame: pd.DataFrame) -> pd.DataFrame:
@@ -217,7 +271,7 @@ def normalize_positions(frame: pd.DataFrame, source: str = "manual") -> pd.DataF
     output["source"] = source
     output["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     output["note"] = output["note"].fillna("")
-    return output[PORTFOLIO_COLUMNS]
+    return _ensure_portfolio_schema(output)[PORTFOLIO_COLUMNS]
 
 
 def save_positions(frame: pd.DataFrame, source: str = "manual") -> tuple[pd.DataFrame, object]:
@@ -252,7 +306,7 @@ def add_position(
         "avg_cost": round(float(avg_cost), 4),
         "current_price": round(float(avg_cost), 4),
         "highest_price": round(float(avg_cost), 4),
-        "entry_date": str(entry_date).strip(),
+        "entry_date": _normalize_entry_date(entry_date, strict=True),
         "source": "manual",
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "note": str(note).strip(),
@@ -276,6 +330,12 @@ def update_position(positions: pd.DataFrame, symbol: str, **changes: Any) -> pd.
     allowed = {"quantity", "avg_cost", "entry_date", "tp1_done", "tp2_done", "tp3_done", "should_close", "note"}
     for key, value in changes.items():
         if key in allowed:
+            if key == "entry_date":
+                value = _normalize_entry_date(value, strict=True)
+            elif key in BOOL_COLUMNS:
+                value = _boolean(value)
+            elif key in TEXT_COLUMNS:
+                value = _text(value)
             output.loc[matched, key] = value
     output.loc[matched, "quantity"] = round(quantity, 4)
     output.loc[matched, "avg_cost"] = round(avg_cost, 4)
@@ -283,13 +343,14 @@ def update_position(positions: pd.DataFrame, symbol: str, **changes: Any) -> pd.
         for field in [
             "highest_price", "initial_stop_loss", "trailing_stop_loss", "active_stop_loss",
             "risk_per_share", "profit_r", "take_profit_1", "take_profit_2", "take_profit_3",
-            "last_exit_action", "last_exit_reason",
         ]:
-            output.loc[matched, field] = pd.NA
+            output.loc[matched, field] = np.nan
+        for field in ["last_exit_action", "last_exit_reason"]:
+            output.loc[matched, field] = ""
         for field in ["tp1_done", "tp2_done", "tp3_done", "should_close"]:
             output.loc[matched, field] = False
     output.loc[matched, "updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    return output
+    return _ensure_portfolio_schema(output)
 
 
 def delete_position(positions: pd.DataFrame, symbol: str) -> pd.DataFrame:
@@ -413,10 +474,7 @@ def load_journal() -> pd.DataFrame:
     frame = read_csv_compatible(JOURNAL_FILE)
     if "active_stop_loss" not in frame.columns and "stop_loss_price" in frame.columns:
         frame["active_stop_loss"] = frame["stop_loss_price"]
-    for column in JOURNAL_COLUMNS:
-        if column not in frame.columns:
-            frame[column] = pd.NA
-    return frame[JOURNAL_COLUMNS]
+    return _ensure_journal_schema(frame)
 
 
 def append_import_journal(positions: pd.DataFrame, source: str) -> object:
@@ -442,5 +500,5 @@ def append_import_journal(positions: pd.DataFrame, source: str) -> object:
                 "source": source,
             }
         )
-    output = pd.concat([existing, pd.DataFrame(rows)], ignore_index=True)
+    output = _ensure_journal_schema(pd.concat([existing, pd.DataFrame(rows)], ignore_index=True))
     return write_csv_compatible(output, JOURNAL_FILE, columns=JOURNAL_COLUMNS, backup=True)
